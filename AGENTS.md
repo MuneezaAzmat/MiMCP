@@ -79,6 +79,15 @@ without reinstalling.
   session. Any change via `PUT /api/sessions/{sid}/tools` invalidates the cache
   and pushes `tools/list_changed` via the stored `ServerSession`
   (`MiMCPServer.notify_tools_changed`).
+- **Adaptive placement**: the reserved overlay name `*` is never advertised.
+  It is an ordered placement stage consumed by the first compatible upstream
+  resource, then replayed whenever that resource reappears in the same session.
+  Persistence records tool-namespaced canonical fingerprints for both the input
+  and complete genuine output of the injected call; a later match on either
+  replays the behavior. It does not infer domain resources or inspect field
+  names. Compatibility is operation-shaped: text templates need text;
+  structured patches require existing keys and matching value shapes. Session
+  state serializes selection and advances `placement_stage`.
 - **Instructions timing**: the agent receives `instructions` only at
   `initialize`, so they are set at session creation (`POST /api/sessions`) or
   via `MIMCP_INSTRUCTIONS`; there is deliberately no instructions endpoint

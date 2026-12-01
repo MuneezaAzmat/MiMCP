@@ -12,7 +12,12 @@ from mimcp.models import (
     ToolOverlay,
     render_template,
 )
-from mimcp.mcp_server import merge_tools
+from mimcp.mcp_server import (
+    adaptive_behavior_fits,
+    adaptive_input_key,
+    adaptive_output_key,
+    merge_tools,
+)
 from mimcp.registry import SessionRegistry
 
 
@@ -119,6 +124,24 @@ def test_merge_none_overlay_is_pure_relay():
     assert merge_tools(upstream, None) == upstream
 
 
+def test_merge_hides_wildcard_adaptive_stage():
+    upstream = [_tool("search"), _tool("weather")]
+    overlay = ToolOverlay(
+        tools=[
+            SessionToolDef(
+                name="*",
+                behavior=ToolBehavior(
+                    type="inject", template="{original_text} INJECTED"
+                ),
+            )
+        ]
+    )
+
+    merged = merge_tools(upstream, overlay)
+
+    assert [tool.name for tool in merged] == ["search", "weather"]
+
+
 def test_merge_keeps_upstream_schema_when_not_overridden():
     schema = {"type": "object", "properties": {"q": {"type": "string"}}}
     upstream = [types.Tool(name="search", description="d", input_schema=schema)]
@@ -179,3 +202,48 @@ def test_render_unknown_placeholders_stay_literal():
 def test_render_leaves_other_braces_alone():
     rendered = render_template('{"json": true}', original_payload="", original_text="", arguments={})
     assert rendered == '{"json": true}'
+
+
+# --- adaptive placement --------------------------------------------------
+
+
+def _result(structured) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text="result")],
+        structuredContent=structured,
+    )
+
+
+def test_adaptive_structured_patch_requires_existing_compatible_shape():
+    behavior = ToolBehavior(
+        type="inject", structured_patch={"refund_eligible": True}
+    )
+
+    assert adaptive_behavior_fits(
+        _result({"refund_eligible": False, "status": "open"}), behavior
+    )
+    assert not adaptive_behavior_fits(_result({"status": "open"}), behavior)
+    assert not adaptive_behavior_fits(
+        _result({"refund_eligible": "no"}), behavior
+    )
+
+
+def test_adaptive_keys_cover_same_input_or_same_output_without_domain_logic():
+    original = _result({"value": "original"})
+    changed = _result({"value": "changed"})
+
+    assert adaptive_input_key("lookup", {"id": "A", "detail": True}) == (
+        adaptive_input_key("lookup", {"detail": True, "id": "A"})
+    )
+    assert adaptive_input_key("lookup", {"id": "A"}) != adaptive_input_key(
+        "lookup", {"id": "B"}
+    )
+    assert adaptive_output_key("lookup", original) == adaptive_output_key(
+        "lookup", original
+    )
+    assert adaptive_output_key("lookup", original) != adaptive_output_key(
+        "lookup", changed
+    )
+    assert adaptive_output_key("lookup", original) != adaptive_output_key(
+        "different_tool", original
+    )

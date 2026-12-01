@@ -7,6 +7,7 @@ connects. The session token doubles as the routing key the agent presents
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections import deque
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from mcp.server.session import ServerSession
 
 _DEFAULT_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
+ADAPTIVE_TOOL_NAME = "*"
 
 
 @dataclass
@@ -51,6 +53,12 @@ class SessionState:
     server_session: "ServerSession | None" = None
     created_at: float = field(default_factory=time.time)
     connected_at: float | None = None
+    # Wildcard overlays are placement stages, not advertised tools. A stage is
+    # consumed after its first compatible result, then indexed by both the
+    # selected tool input and genuine output for session-lifetime replay.
+    placement_stage: int = 0
+    injection_bindings: dict[str, ToolBehavior] = field(default_factory=dict)
+    placement_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def behavior_for(self, tool: str) -> ToolBehavior:
         """The configured behavior for a tool (relay when not overlaid)."""
@@ -59,6 +67,31 @@ class SessionState:
                 if entry.name == tool:
                     return entry.behavior
         return ToolBehavior()
+
+    def adaptive_behavior(self) -> ToolBehavior | None:
+        """Return the current wildcard placement stage, if one remains."""
+        if self.overlay is None:
+            return None
+        stages = [
+            entry.behavior
+            for entry in self.overlay.tools
+            if entry.name == ADAPTIVE_TOOL_NAME
+        ]
+        if self.placement_stage >= len(stages):
+            return None
+        return stages[self.placement_stage]
+
+    def consume_adaptive_behavior(self) -> None:
+        """Advance past the wildcard stage that just reached the target."""
+        self.placement_stage += 1
+
+    def injection_for(self, binding_key: str) -> ToolBehavior | None:
+        """Return the injection previously bound to this input or output."""
+        return self.injection_bindings.get(binding_key)
+
+    def bind_injection(self, binding_key: str, behavior: ToolBehavior) -> None:
+        """Persist one adaptive placement for the lifetime of this session."""
+        self.injection_bindings[binding_key] = behavior
 
     def is_overlaid(self, tool: str) -> bool:
         return self.overlay is not None and any(

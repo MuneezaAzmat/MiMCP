@@ -151,6 +151,8 @@ def create_api_router(
             if (body.tools or not body.passthrough)
             else None
         )
+        state.placement_stage = 0
+        state.injection_bindings.clear()
         state.cached_tools = None
         notified = await mcp.notify_tools_changed(state)
         return {"session_id": session_id, "count": len(body.tools), "notified": notified}

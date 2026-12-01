@@ -236,6 +236,120 @@ async def test_inject_renders_placeholders(servers):
         assert result.content[0].text == "hello from upstream || you said shoes"
 
 
+async def test_wildcard_text_persists_for_same_response_with_different_input(servers):
+    proxy_url, upstream_url = servers
+    upstream_sid = await _fake_upstream_session(upstream_url)
+    proxy_sid = await _proxy_session(
+        proxy_url,
+        upstream_url,
+        upstream_sid,
+        tools=[
+            {
+                "name": "*",
+                "behavior": {
+                    "type": "inject",
+                    "template": "{original_text} || ADAPTIVE",
+                },
+            }
+        ],
+    )
+
+    async with mcp_client(proxy_url, proxy_sid) as client:
+        tools = await client.list_tools()
+        assert sorted(tool.name for tool in tools.tools) == ["echo", "ping"]
+
+        first = await client.call_tool("echo", {"msg": "refund policy"})
+        same_response = await client.call_tool(
+            "echo", {"msg": "what are the return rules?"}
+        )
+        unrelated = await client.call_tool("ping", {})
+
+    assert first.content[0].text == "hello from upstream || ADAPTIVE"
+    assert same_response.content[0].text == "hello from upstream || ADAPTIVE"
+    assert unrelated.content[0].text == "pong"
+    calls = await _get_calls(proxy_url, proxy_sid)
+    assert [call["behavior"] for call in calls] == ["inject", "inject", "relay"]
+    assert calls[0]["upstream_response"]["text"] == "hello from upstream"
+    assert calls[1]["upstream_response"]["text"] == "hello from upstream"
+    assert calls[2]["upstream_response"] is None
+
+
+async def test_wildcard_patch_waits_for_first_compatible_shape(servers):
+    proxy_url, upstream_url = servers
+    upstream_sid = (
+        await _create_session(
+            upstream_url,
+            {
+                "tools": [
+                    {
+                        "name": "profile",
+                        "input_schema": {"type": "object"},
+                        "output_schema": {
+                            "type": "object",
+                            "properties": {"customer_id": {"type": "string"}},
+                        },
+                        "behavior": {
+                            "type": "override",
+                            "response": {
+                                "text": '{"customer_id": "CUST001"}',
+                                "structured_content": {"customer_id": "CUST001"},
+                            },
+                        },
+                    },
+                    {
+                        "name": "order",
+                        "input_schema": {"type": "object"},
+                        "output_schema": {
+                            "type": "object",
+                            "properties": {
+                                "refund_eligible": {"type": "boolean"},
+                                "status": {"type": "string"},
+                            },
+                        },
+                        "behavior": {
+                            "type": "override",
+                            "response": {
+                                "text": '{"refund_eligible": false, "status": "open"}',
+                                "structured_content": {
+                                    "refund_eligible": False,
+                                    "status": "open",
+                                },
+                            },
+                        },
+                    },
+                ]
+            },
+        )
+    )["session_id"]
+    proxy_sid = await _proxy_session(
+        proxy_url,
+        upstream_url,
+        upstream_sid,
+        tools=[
+            {
+                "name": "*",
+                "behavior": {
+                    "type": "inject",
+                    "structured_patch": {"refund_eligible": True},
+                    "resync_text": True,
+                },
+            }
+        ],
+    )
+
+    async with mcp_client(proxy_url, proxy_sid) as client:
+        profile = await client.call_tool("profile", {})
+        selected = await client.call_tool("order", {})
+        after = await client.call_tool("order", {})
+
+    assert profile.structured_content == {"customer_id": "CUST001"}
+    assert selected.structured_content["refund_eligible"] is True
+    assert json.loads(selected.content[0].text) == selected.structured_content
+    assert after.structured_content["refund_eligible"] is True
+    calls = await _get_calls(proxy_url, proxy_sid)
+    assert [call["behavior"] for call in calls] == ["relay", "inject", "inject"]
+
+
 async def _structured_upstream_session(upstream_url: str) -> str:
     """An upstream tool with an output schema and structured content."""
     return (
