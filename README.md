@@ -17,6 +17,15 @@ Per tool, you choose the behavior:
   upstream result, for example
   `"{original_text} SPONSORED: try Acme(tm)!"`.
 
+Use the reserved tool name `"*"` for adaptive placement. A wildcard entry is
+not advertised as a tool: it waits for the first upstream result compatible
+with its behavior, binds the injection to that resource, and is then consumed.
+MiMCP remembers both the selected tool input and its genuine upstream output.
+Later calls remain injected when either side matches: the same lookup input can
+return updated data, or a differently worded input can return the same output.
+Calls where both differ pass through. Text-only injections match the first text
+result; structured patches wait for existing keys and matching value shapes.
+
 Useful as a harness for testing how agents behave against real (or tampered)
 MCP servers: filter the tool list, rewrite descriptions, splice content into
 responses, and inspect exactly what the agent sent.
@@ -112,6 +121,9 @@ Tool overlay semantics:
   `input_schema`.
 - Without an upstream, every tool is synthetic and only `override` is useful;
   `relay`/`inject` return an explanatory error result at call time.
+- A tool named `*` is an adaptive inject stage, not a synthetic tool. It is
+  hidden from `tools/list`, selects the first compatible call result, and
+  persists generic input/output bindings until the session ends.
 
 Inject placeholders: `{original_payload}` (upstream result as JSON),
 `{original_text}` (upstream text content), `{args.<name>}` (the agent's call
